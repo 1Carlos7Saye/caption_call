@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "113682381882",
+    "firebase_url": "https://caption-call-ca8bc-default-rtdb.firebaseio.com",
+    "project_id": "caption-call-ca8bc",
+    "storage_bucket": "caption-call-ca8bc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:113682381882:android:c40335ddf53d3a9cf74903",
+        "android_client_info": {
+          "package_name": "com.princesaye.caption_call"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAcozaYqnkzsT6i8bf18-HS0OTliqJuuCM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
