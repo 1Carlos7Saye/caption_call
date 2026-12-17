@@ -37,6 +37,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
   final SpeechToText _speech = SpeechToText();
 
   StreamSubscription<DatabaseEvent>? _captionSub;
+  StreamSubscription<DatabaseEvent>? _liveCaptionSub;
   StreamSubscription<DatabaseEvent>? _roomSub;
 
   bool _incomingAudioMuted = false;
@@ -46,8 +47,15 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
   bool _isListening = false;
   bool _partnerConnected = false;
   bool _hasRemoteVideo = false;
+
   String _livePartialWords = '';
+  String _partnerLiveOriginal = '';
+  String _partnerLiveTranslated = '';
+  String _partnerLiveLang = '';
+
   Timer? _silenceTimer;
+  Timer? _streamThrottleTimer;
+  String _lastSentLive = '';
 
   final List<CaptionMessage> _messages = [];
 
@@ -95,6 +103,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
       }
     });
 
+    // Finalized bubbles
     _captionSub = _roomService.watchCaptions(widget.roomCode).listen((event) async {
       final raw = event.snapshot.value;
       if (raw is! Map) return;
@@ -130,6 +139,64 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
       if (!mounted) return;
       _addCaption(enriched);
     });
+
+    // Live in-progress streaming bubbles from partner
+    _liveCaptionSub =
+        _roomService.watchLiveCaptions(widget.roomCode).listen((event) async {
+      final raw = event.snapshot.value;
+      if (raw is! Map) {
+        if (mounted && _partnerLiveOriginal.isNotEmpty) {
+          setState(() {
+            _partnerLiveOriginal = '';
+            _partnerLiveTranslated = '';
+            _partnerLiveLang = '';
+          });
+        }
+        return;
+      }
+
+      Map? partnerEntry;
+      for (final entry in raw.entries) {
+        if (entry.key.toString() != widget.userId && entry.value is Map) {
+          partnerEntry = entry.value as Map;
+          break;
+        }
+      }
+
+      if (partnerEntry == null) {
+        if (mounted && _partnerLiveOriginal.isNotEmpty) {
+          setState(() {
+            _partnerLiveOriginal = '';
+            _partnerLiveTranslated = '';
+            _partnerLiveLang = '';
+          });
+        }
+        return;
+      }
+
+      final text = partnerEntry['text']?.toString().trim() ?? '';
+      final lang = partnerEntry['senderLang']?.toString() ?? 'en-US';
+      if (text.isEmpty || text == _partnerLiveOriginal) return;
+
+      if (mounted) {
+        setState(() {
+          _partnerLiveOriginal = text;
+          _partnerLiveLang = lang;
+        });
+        _scrollToBottom();
+      }
+
+      final translated = await _roomService.translateText(
+        text: text,
+        sourceLangCode: lang,
+        targetLangCode: widget.myLangCode,
+      );
+
+      if (mounted && _partnerLiveOriginal == text) {
+        setState(() => _partnerLiveTranslated = translated);
+        _scrollToBottom();
+      }
+    });
   }
 
   Future<void> _initSpeech() async {
@@ -142,13 +209,13 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
             _commitSpokenWords(_livePartialWords);
           }
           if (!_micMuted && mounted) {
-            Future.delayed(const Duration(milliseconds: 250), _startListening);
+            Future.delayed(const Duration(milliseconds: 200), _startListening);
           }
         }
       },
       onError: (_) {
         if (!_micMuted && mounted) {
-          Future.delayed(const Duration(seconds: 1), _startListening);
+          Future.delayed(const Duration(milliseconds: 800), _startListening);
         }
       },
     );
@@ -173,14 +240,33 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
         if (!mounted) return;
         final words = result.recognizedWords.trim();
         setState(() => _livePartialWords = words);
+        _scrollToBottom();
 
         _silenceTimer?.cancel();
         if (words.isEmpty) return;
 
+        // Throttled live-streaming push (~300 ms) so partner sees words appear as you talk
+        if (_streamThrottleTimer == null || !_streamThrottleTimer!.isActive) {
+          _streamThrottleTimer = Timer(const Duration(milliseconds: 300), () {
+            if (mounted &&
+                _livePartialWords.isNotEmpty &&
+                _livePartialWords != _lastSentLive) {
+              _lastSentLive = _livePartialWords;
+              _roomService.updateLiveCaption(
+                roomCode: widget.roomCode,
+                senderId: widget.userId,
+                senderLang: widget.myLangCode,
+                text: _livePartialWords,
+              );
+            }
+          });
+        }
+
         if (result.finalResult) {
           _commitSpokenWords(words);
         } else {
-          _silenceTimer = Timer(const Duration(milliseconds: 1500), () {
+          // Snappier 900 ms pause threshold
+          _silenceTimer = Timer(const Duration(milliseconds: 900), () {
             if (mounted && _livePartialWords.isNotEmpty) {
               _commitSpokenWords(_livePartialWords);
             }
@@ -190,35 +276,49 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
     );
   }
 
-Future<void> _commitSpokenWords(String text) async {
+  Future<void> _commitSpokenWords(String text) async {
     _silenceTimer?.cancel();
+    _streamThrottleTimer?.cancel();
     final finalized = text.trim();
     if (finalized.isEmpty) return;
 
     setState(() => _livePartialWords = '');
-    await _speech.stop(); // Clears Chrome's accumulated transcript buffer
+    _lastSentLive = '';
+    await _speech.stop();
 
-    await _roomService.sendCaption(
-      roomCode: widget.roomCode,
-      senderId: widget.userId,
-      senderLang: widget.myLangCode,
-      originalText: finalized,
-    );
+    await Future.wait([
+      _roomService.clearLiveCaption(
+        roomCode: widget.roomCode,
+        senderId: widget.userId,
+      ),
+      _roomService.sendCaption(
+        roomCode: widget.roomCode,
+        senderId: widget.userId,
+        senderLang: widget.myLangCode,
+        originalText: finalized,
+      ),
+    ]);
 
     if (!_micMuted && mounted) {
-      Future.delayed(const Duration(milliseconds: 200), _startListening);
+      Future.delayed(const Duration(milliseconds: 180), _startListening);
     }
   }
 
   Future<void> _toggleMic() async {
     _silenceTimer?.cancel();
+    _streamThrottleTimer?.cancel();
     setState(() => _micMuted = !_micMuted);
     _webrtc.setLocalMicMuted(_micMuted);
     if (_micMuted) {
       await _speech.stop();
+      await _roomService.clearLiveCaption(
+        roomCode: widget.roomCode,
+        senderId: widget.userId,
+      );
       setState(() {
         _isListening = false;
         _livePartialWords = '';
+        _lastSentLive = '';
       });
     } else {
       await _startListening();
@@ -237,23 +337,29 @@ Future<void> _commitSpokenWords(String text) async {
     _webrtc.setIncomingAudioMuted(next);
   }
 
-  void _addCaption(CaptionMessage msg) {
-    setState(() => _messages.add(msg));
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
+          duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
         );
       }
     });
   }
 
+  void _addCaption(CaptionMessage msg) {
+    setState(() => _messages.add(msg));
+    _scrollToBottom();
+  }
+
   Future<void> _endCall() async {
     _silenceTimer?.cancel();
+    _streamThrottleTimer?.cancel();
     await _speech.stop();
     await _captionSub?.cancel();
+    await _liveCaptionSub?.cancel();
     await _roomSub?.cancel();
     await _webrtc.dispose();
     await _roomService.leaveRoom(
@@ -269,8 +375,10 @@ Future<void> _commitSpokenWords(String text) async {
   @override
   void dispose() {
     _silenceTimer?.cancel();
+    _streamThrottleTimer?.cancel();
     _speech.stop();
     _captionSub?.cancel();
+    _liveCaptionSub?.cancel();
     _roomSub?.cancel();
     _webrtc.dispose();
     _scrollController.dispose();
@@ -282,6 +390,11 @@ Future<void> _commitSpokenWords(String text) async {
     const royalGold = Color(0xFFD4AF37);
     const brightGold = Color(0xFFF5D061);
     const cardDark = Color(0xFF141418);
+
+    final hasPartnerLive = _partnerLiveOriginal.isNotEmpty;
+    final hasMyLive = _livePartialWords.isNotEmpty;
+    final totalItems =
+        _messages.length + (hasPartnerLive ? 1 : 0) + (hasMyLive ? 1 : 0);
 
     return Scaffold(
       appBar: AppBar(
@@ -388,7 +501,7 @@ Future<void> _commitSpokenWords(String text) async {
             ),
           ),
           Expanded(
-            child: _messages.isEmpty && _livePartialWords.isEmpty
+            child: totalItems == 0
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -402,92 +515,145 @@ Future<void> _commitSpokenWords(String text) async {
                 : ListView.builder(
                     controller: _scrollController,
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                    itemCount: _messages.length + (_livePartialWords.isNotEmpty ? 1 : 0),
+                    itemCount: totalItems,
                     itemBuilder: (context, index) {
-                      if (index == _messages.length) {
-                        return Align(
-                          alignment: Alignment.centerRight,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: royalGold.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: royalGold.withValues(alpha: 0.3)),
-                            ),
-                            child: Text(
-                              '$_livePartialWords ...',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontStyle: FontStyle.italic,
-                                color: brightGold,
+                      // 1. Finalized bubbles
+                      if (index < _messages.length) {
+                        final msg = _messages[index];
+                        final isLocalUser = msg.senderId == widget.userId;
+                        final speakerName = isLocalUser ? 'You' : 'Partner';
+                        final displayText = msg.textForLanguage(widget.myLangCode);
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: Align(
+                            alignment: isLocalUser
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Container(
+                              constraints: BoxConstraints(
+                                maxWidth: MediaQuery.of(context).size.width * 0.84,
+                              ),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: isLocalUser
+                                    ? royalGold.withValues(alpha: 0.16)
+                                    : cardDark,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: isLocalUser
+                                      ? royalGold.withValues(alpha: 0.45)
+                                      : Colors.white.withValues(alpha: 0.1),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$speakerName • ${msg.senderLang}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: isLocalUser
+                                          ? brightGold
+                                          : const Color(0xFF9CA3AF),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    displayText,
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      height: 1.35,
+                                      fontWeight: FontWeight.w500,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  if (displayText != msg.originalText) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      msg.originalText,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontStyle: FontStyle.italic,
+                                        color: Color(0xFF9CA3AF),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ),
                         );
                       }
 
-                      final msg = _messages[index];
-                      final isLocalUser = msg.senderId == widget.userId;
-                      final speakerName = isLocalUser ? 'You' : 'Partner';
-                      final displayText = msg.textForLanguage(widget.myLangCode);
-
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: Align(
-                          alignment: isLocalUser
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            constraints: BoxConstraints(
-                              maxWidth: MediaQuery.of(context).size.width * 0.84,
-                            ),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: isLocalUser
-                                  ? royalGold.withValues(alpha: 0.16)
-                                  : cardDark,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: isLocalUser
-                                    ? royalGold.withValues(alpha: 0.45)
-                                    : Colors.white.withValues(alpha: 0.1),
+                      // 2. Partner live streaming bubble
+                      if (hasPartnerLive && index == _messages.length) {
+                        final liveText = _partnerLiveTranslated.isNotEmpty
+                            ? _partnerLiveTranslated
+                            : _partnerLiveOriginal;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              constraints: BoxConstraints(
+                                maxWidth: MediaQuery.of(context).size.width * 0.84,
                               ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '$speakerName • ${msg.senderLang}',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: isLocalUser
-                                        ? brightGold
-                                        : const Color(0xFF9CA3AF),
-                                  ),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: cardDark.withValues(alpha: 0.7),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: brightGold.withValues(alpha: 0.3),
                                 ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  displayText,
-                                  style: const TextStyle(
-                                    fontSize: 17,
-                                    height: 1.35,
-                                    fontWeight: FontWeight.w500,
-                                    color: Colors.white,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Partner • $_partnerLiveLang • live',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: brightGold,
+                                    ),
                                   ),
-                                ),
-                                if (displayText != msg.originalText) ...[
                                   const SizedBox(height: 6),
                                   Text(
-                                    msg.originalText,
+                                    '$liveText ...',
                                     style: const TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 16,
                                       fontStyle: FontStyle.italic,
-                                      color: Color(0xFF9CA3AF),
+                                      color: Colors.white70,
                                     ),
                                   ),
                                 ],
-                              ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+
+                      // 3. My live streaming bubble
+                      return Align(
+                        alignment: Alignment.centerRight,
+                        child: Container(
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.of(context).size.width * 0.84,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: royalGold.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: royalGold.withValues(alpha: 0.3)),
+                          ),
+                          child: Text(
+                            '$_livePartialWords ...',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontStyle: FontStyle.italic,
+                              color: brightGold,
                             ),
                           ),
                         ),

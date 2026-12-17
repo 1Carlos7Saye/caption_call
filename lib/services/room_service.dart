@@ -149,4 +149,30 @@ class RoomService {
       await _roomsRef.child('$roomCode/participants/$userId').remove();
     }
   }
+  Future<void> updateLiveCaption({
+    required String roomCode,
+    required String senderId,
+    required String senderLang,
+    required String text,
+  }) async {
+    await _roomsRef.child('$roomCode/live_captions/$senderId').set({
+      'senderId': senderId,
+      'senderLang': senderLang,
+      'text': text,
+      'timestamp': ServerValue.timestamp,
+    });
+  }
+
+  /// Clears the speaker's live preview bubble once the sentence is finalized.
+  Future<void> clearLiveCaption({
+    required String roomCode,
+    required String senderId,
+  }) async {
+    await _roomsRef.child('$roomCode/live_captions/$senderId').remove();
+  }
+
+  /// Watches live in-progress captions from everyone in the room.
+  Stream<DatabaseEvent> watchLiveCaptions(String roomCode) {
+    return _roomsRef.child('$roomCode/live_captions').onValue;
+  }
 }
