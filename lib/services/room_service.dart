@@ -175,4 +175,96 @@ class RoomService {
   Stream<DatabaseEvent> watchLiveCaptions(String roomCode) {
     return _roomsRef.child('$roomCode/live_captions').onValue;
   }
+  // --- Step 1: Direct Calling (@handle + incoming_calls) ---
+
+  final DatabaseReference _usersRef = FirebaseDatabase.instance.ref('users');
+  final DatabaseReference _callsRef =
+      FirebaseDatabase.instance.ref('incoming_calls');
+
+  /// Normalizes a handle so "@Prince", "Prince ", and "prince" all resolve to "prince".
+  String normalizeHandle(String raw) {
+    return raw.trim().toLowerCase().replaceAll('@', '');
+  }
+
+  /// Registers or updates a user's handle in Firebase and sets up presence cleanup.
+  Future<void> registerUser({
+    required String handle,
+    required String userId,
+    required String langCode,
+  }) async {
+    final clean = normalizeHandle(handle);
+    if (clean.isEmpty) return;
+
+    final userRef = _usersRef.child(clean);
+    await userRef.set({
+      'handle': clean,
+      'userId': userId,
+      'lang': langCode,
+      'online': true,
+      'lastSeen': ServerValue.timestamp,
+    });
+
+    // Marks the user offline automatically if they close the tab or lose internet
+    await userRef.child('online').onDisconnect().set(false);
+    await userRef.child('lastSeen').onDisconnect().set(ServerValue.timestamp);
+  }
+
+  /// Checks if a target handle exists in Firebase.
+  Future<bool> doesUserExist(String handle) async {
+    final clean = normalizeHandle(handle);
+    if (clean.isEmpty) return false;
+    final snap = await _usersRef.child(clean).get();
+    return snap.exists;
+  }
+
+  /// Creates a room and rings the target handle. Returns the generated roomCode.
+  Future<String> callUser({
+    required String callerHandle,
+    required String callerId,
+    required String callerLang,
+    required String targetHandle,
+  }) async {
+    final cleanTarget = normalizeHandle(targetHandle);
+    final cleanCaller = normalizeHandle(callerHandle);
+
+    final roomCode = await createRoom(
+      hostId: callerId,
+      hostLang: callerLang,
+    );
+
+    final inviteRef = _callsRef.child(cleanTarget);
+    await inviteRef.set({
+      'fromHandle': cleanCaller,
+      'fromId': callerId,
+      'callerLang': callerLang,
+      'roomCode': roomCode,
+      'status': 'ringing',
+      'createdAt': ServerValue.timestamp,
+    });
+
+    // Automatically clear the ring if the caller closes their tab while ringing
+    await inviteRef.onDisconnect().remove();
+    return roomCode;
+  }
+
+  /// Listens for incoming calls directed at this user's handle.
+  Stream<DatabaseEvent> watchIncomingCall(String myHandle) {
+    final clean = normalizeHandle(myHandle);
+    return _callsRef.child(clean).onValue;
+  }
+
+  /// Updates an incoming call status ('accepted' or 'declined') or removes it.
+  Future<void> respondToIncomingCall({
+    required String myHandle,
+    required String status,
+  }) async {
+    final clean = normalizeHandle(myHandle);
+    await _callsRef.child('$clean/status').set(status);
+  }
+
+  /// Clears the incoming call node once handled or cancelled.
+  Future<void> clearIncomingCall(String targetHandle) async {
+    final clean = normalizeHandle(targetHandle);
+    await _callsRef.child(clean).remove();
+  }
 }

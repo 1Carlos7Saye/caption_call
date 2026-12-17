@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'dart:async';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import '../services/room_service.dart';
 import '../widgets/glass_card.dart';
@@ -25,6 +27,170 @@ class _HomeScreenState extends State<HomeScreen> {
   late final String _userId;
   String _selectedLangCode = 'en-US';
   bool _isBusy = false;
+
+  final TextEditingController _myHandleController = TextEditingController();
+  final TextEditingController _targetHandleController = TextEditingController();
+  StreamSubscription<DatabaseEvent>? _incomingCallSub;
+  bool _isRegistered = false;
+  bool _showingIncomingDialog = false;
+
+  Future<void> _registerMyHandle() async {
+    final raw = _myHandleController.text.trim();
+    if (raw.isEmpty) {
+      _showSnack('Enter a handle first (e.g. prince)');
+      return;
+    }
+    final clean = _roomService.normalizeHandle(raw);
+
+    await _roomService.registerUser(
+      handle: clean,
+      userId: _userId, // use your existing local userId variable
+      langCode: _selectedLangCode, // use your existing language code variable
+    );
+
+    _incomingCallSub?.cancel();
+    _incomingCallSub = _roomService.watchIncomingCall(clean).listen((event) {
+      if (!mounted) return;
+      final data = event.snapshot.value;
+      if (data is! Map) return;
+      if (data['status'] == 'ringing' && !_showingIncomingDialog) {
+        _showIncomingCallDialog(
+          myHandle: clean,
+          fromHandle: data['fromHandle']?.toString() ?? 'Someone',
+          callerLang: data['callerLang']?.toString() ?? 'en-US',
+          roomCode: data['roomCode']?.toString() ?? '',
+        );
+      }
+    });
+
+    setState(() => _isRegistered = true);
+    _showSnack('Online as @$clean');
+  }
+
+  Future<void> _callByHandle() async {
+    if (!_isRegistered) {
+      _showSnack('Set your @handle first so they can see who is calling');
+      return;
+    }
+    final target = _roomService.normalizeHandle(_targetHandleController.text);
+    if (target.isEmpty) {
+      _showSnack('Enter a friend\'s @handle to call');
+      return;
+    }
+    final me = _roomService.normalizeHandle(_myHandleController.text);
+    if (target == me) {
+      _showSnack('You cannot call yourself');
+      return;
+    }
+
+    final exists = await _roomService.doesUserExist(target);
+    if (!exists) {
+      _showSnack('@$target is not registered yet');
+      return;
+    }
+
+    final roomCode = await _roomService.callUser(
+      callerHandle: me,
+      callerId: _userId,
+      callerLang: _selectedLangCode,
+      targetHandle: target,
+    );
+
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ActiveCallScreen(
+          roomCode: roomCode,
+          userId: _userId,
+          myLangCode: _selectedLangCode,
+          myLangName: _selectedLangName,
+          isHost: true,
+        ),
+      ),
+    );
+  }
+
+  void _showIncomingCallDialog({
+    required String myHandle,
+    required String fromHandle,
+    required String callerLang,
+    required String roomCode,
+  }) {
+    _showingIncomingDialog = true;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141418),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: Color(0xFFD4AF37)),
+        ),
+        title: const Text(
+          'Incoming CaptionCall',
+          style: TextStyle(color: Color(0xFFF5D061), fontWeight: FontWeight.bold),
+        ),
+        content: Text(
+          '@$fromHandle ($callerLang) is calling you...',
+          style: const TextStyle(color: Colors.white, fontSize: 16),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              _showingIncomingDialog = false;
+              await _roomService.respondToIncomingCall(
+                myHandle: myHandle,
+                status: 'declined',
+              );
+              await _roomService.clearIncomingCall(myHandle);
+            },
+            child: const Text('Decline', style: TextStyle(color: Colors.redAccent)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD4AF37),
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              _showingIncomingDialog = false;
+              await _roomService.respondToIncomingCall(
+                myHandle: myHandle,
+                status: 'accepted',
+              );
+              final joined = await _roomService.joinRoom(
+                roomCode: roomCode,
+                guestId: _userId,
+                guestLang: _selectedLangCode,
+              );
+              await _roomService.clearIncomingCall(myHandle);
+
+              if (joined && mounted) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ActiveCallScreen(
+                      roomCode: roomCode,
+                      userId: _userId,
+                      myLangCode: _selectedLangCode,
+                      myLangName: _selectedLangName,
+                      isHost: false,
+                    ),
+                  ),
+                );
+              }
+            },
+            child: const Text('Answer', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   @override
   void initState() {
@@ -118,9 +284,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
-    _roomController.dispose();
+    _roomController.dispose(); // your existing line
+    _incomingCallSub?.cancel();
+    _myHandleController.dispose();
+    _targetHandleController.dispose();
     super.dispose();
   }
+
+  
 
   @override
   Widget build(BuildContext context) {
@@ -231,6 +402,66 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   const SizedBox(height: 22),
+
+                  GlassCard(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Direct Call by @handle',
+          style: TextStyle(
+            color: Color(0xFFF5D061),
+            fontWeight: FontWeight.bold,
+            fontSize: 15,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _myHandleController,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  hintText: 'Your handle (e.g. prince)',
+                  hintStyle: TextStyle(color: Color(0xFF9CA3AF)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              onPressed: _registerMyHandle,
+              child: Text(_isRegistered ? 'Online' : 'Go Online'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _targetHandleController,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  hintText: 'Friend handle (e.g. marie)',
+                  hintStyle: TextStyle(color: Color(0xFF9CA3AF)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _callByHandle,
+              icon: const Icon(Icons.call, size: 18),
+              label: const Text('Call'),
+            ),
+          ],
+        ),
+      ],
+    ),
+  ),
+  const SizedBox(height: 16),
+
                   GlassCard(
                     borderColor: royalGold.withValues(alpha: 0.35),
                     child: Column(
