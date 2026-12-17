@@ -31,6 +31,9 @@ class RoomService {
         },
       },
     });
+    await _roomsRef.child('$roomCode/participants/$hostId').onDisconnect().remove();
+await _roomsRef.child('$roomCode/live_captions/$hostId').onDisconnect().remove();
+await _roomsRef.child('$roomCode/status').onDisconnect().set('ended');
 
     return roomCode;
   }
@@ -53,8 +56,9 @@ class RoomService {
       'lang': guestLang,
       'joinedAt': ServerValue.timestamp,
     });
-    await roomRef.child('status').set('active');
-
+    await roomRef.child('participants/$guestId').onDisconnect().remove();
+await roomRef.child('live_captions/$guestId').onDisconnect().remove();
+await roomRef.child('status').onDisconnect().set('ended');
     return true;
   }
 
@@ -138,15 +142,19 @@ class RoomService {
   }
 
   /// Cleans up a participant or closes the room on hangup.
-  Future<void> leaveRoom({
+Future<void> leaveRoom({
     required String roomCode,
     required String userId,
     required bool isHost,
   }) async {
+    await _roomsRef.child('$roomCode/status').set('ended');
+    await _roomsRef.child('$roomCode/live_captions/$userId').remove();
+    await _roomsRef.child('$roomCode/participants/$userId').remove();
+
+    // Clean up the room completely if the host ends it
     if (isHost) {
+      await Future.delayed(const Duration(seconds: 2));
       await _roomsRef.child(roomCode).remove();
-    } else {
-      await _roomsRef.child('$roomCode/participants/$userId').remove();
     }
   }
   Future<void> updateLiveCaption({

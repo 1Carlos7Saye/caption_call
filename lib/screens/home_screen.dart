@@ -403,63 +403,116 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 22),
 
-                  GlassCard(
-    padding: const EdgeInsets.all(16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          'Direct Call by @handle',
-          style: TextStyle(
-            color: Color(0xFFF5D061),
-            fontWeight: FontWeight.bold,
-            fontSize: 15,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _myHandleController,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  hintText: 'Your handle (e.g. prince)',
-                  hintStyle: TextStyle(color: Color(0xFF9CA3AF)),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            ElevatedButton(
-              onPressed: _registerMyHandle,
-              child: Text(_isRegistered ? 'Online' : 'Go Online'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _targetHandleController,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  hintText: 'Friend handle (e.g. marie)',
-                  hintStyle: TextStyle(color: Color(0xFF9CA3AF)),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            ElevatedButton.icon(
-              onPressed: _callByHandle,
-              icon: const Icon(Icons.call, size: 18),
-              label: const Text('Call'),
-            ),
-          ],
-        ),
-      ],
-    ),
-  ),
+                 GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Direct Call by @handle',
+                          style: TextStyle(
+                            color: Color(0xFFF5D061),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _myHandleController,
+                                style: const TextStyle(color: Colors.white),
+                                decoration: InputDecoration(
+                                  hintText: 'Your handle (e.g. prince)',
+                                  hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3)),
+                                  prefixText: '@',
+                                  prefixStyle: const TextStyle(
+                                    color: Color(0xFFF5D061),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  filled: true,
+                                  fillColor: Colors.black.withValues(alpha: 0.45),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFD4AF37),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton(
+                              onPressed: _registerMyHandle,
+                              child: Text(_isRegistered ? 'Online' : 'Go Online'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _targetHandleController,
+                                style: const TextStyle(color: Colors.white),
+                                decoration: InputDecoration(
+                                  hintText: 'Friend handle (e.g. marie)',
+                                  hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3)),
+                                  prefixText: '@',
+                                  prefixStyle: const TextStyle(
+                                    color: Color(0xFFF5D061),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  filled: true,
+                                  fillColor: Colors.black.withValues(alpha: 0.45),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFD4AF37),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton.icon(
+                              onPressed: _callByHandle,
+                              icon: const Icon(Icons.call, size: 18),
+                              label: const Text('Call'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+       
   const SizedBox(height: 16),
 
                   GlassCard(

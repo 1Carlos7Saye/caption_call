@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:flutter/services.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -41,6 +42,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
   StreamSubscription<DatabaseEvent>? _roomSub;
 
   bool _incomingAudioMuted = false;
+  bool _isEndingCall = false;
   bool _micMuted = false;
   bool _videoEnabled = false;
   bool _speechAvailable = false;
@@ -92,10 +94,24 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
   }
 
   void _listenToRoomAndCaptions() {
-    _roomSub = _roomService.watchRoom(widget.roomCode).listen((event) {
+   _roomSub = _roomService.watchRoom(widget.roomCode).listen((event) async {
       if (!mounted) return;
       final data = event.snapshot.value;
       if (data is Map) {
+        if (data['status'] == 'ended') {
+          if (_isEndingCall) return;
+          _isEndingCall = true;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Call ended'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+          await Future.delayed(const Duration(milliseconds: 1200));
+          if (mounted) Navigator.of(context).pop();
+          return;
+        }
+
         final participants = data['participants'];
         if (participants is Map) {
           setState(() => _partnerConnected = participants.length >= 2);
@@ -355,6 +371,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
   }
 
   Future<void> _endCall() async {
+    _isEndingCall = true;
     _silenceTimer?.cancel();
     _streamThrottleTimer?.cancel();
     await _speech.stop();
@@ -401,29 +418,40 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         automaticallyImplyLeading: false,
-        title: Row(
+     title: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: royalGold.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: royalGold.withValues(alpha: 0.45)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.lock_outline, size: 14, color: brightGold),
-                  const SizedBox(width: 6),
-                  Text(
-                    'ROOM ${widget.roomCode}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.5,
-                      color: brightGold,
-                    ),
+            GestureDetector(
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: widget.roomCode));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Room ${widget.roomCode} copied!'),
+                    duration: const Duration(seconds: 2),
                   ),
-                ],
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: royalGold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: royalGold.withValues(alpha: 0.45)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.lock_outline, size: 14, color: brightGold),
+                    const SizedBox(width: 6),
+                    Text(
+                      'ROOM ${widget.roomCode}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.5,
+                        color: brightGold,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 10),
